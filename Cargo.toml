@@ -38,6 +38,7 @@ ahash = "0.8.12"
 ammonia = "4.1"
 arc-swap = "1.7"
 argon2 = { version = "0.6", features = ["parallel", "zeroize"] }
+bcrypt = { version = "0.19.3" }
 askama = "0.16"
 async-trait = "0.1.74"
 async-compression = { version = "0.4.41", features = [

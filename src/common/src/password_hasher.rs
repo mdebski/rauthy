@@ -1,5 +1,5 @@
 use actix_web::web;
-use argon2::{Algorithm, Argon2, PasswordHash, PasswordHasher, PasswordVerifier, Version};
+use argon2::{Algorithm, Argon2, PasswordHasher, PasswordVerifier, Version};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use std::sync::OnceLock;
 use std::thread;
@@ -13,6 +13,21 @@ pub static HASH_CHANNELS: OnceLock<(
     flume::Receiver<PasswordHashMessage>,
 )> = OnceLock::new();
 pub static HASH_AWAIT_WARN_SECS: OnceLock<u64> = OnceLock::new();
+
+pub enum PasswordHash {
+    Argon(argon2::PasswordHash),
+    Bcrypt(String),
+}
+
+impl PasswordHash {
+    pub fn new(s: &str) -> Result<Self, ErrorResponse> {
+        if let Ok(argon) = argon2::PasswordHash::new(s) {
+            return Ok(Self::Argon(argon));
+        }
+        if s.starts_with("$2")  { return Ok(Self::Bcrypt(s.to_string())); }
+        Err(ErrorResponse::new(ErrorResponseType::Internal, "Unrecognized hash format"))
+    }
+}
 
 pub struct HashPassword {
     plain_text: String,
@@ -138,19 +153,25 @@ fn compare_passwords(mut msg: ComparePasswords) {
     let mut is_match = false;
 
     match PasswordHash::new(&msg.hash) {
-        Ok(parsed_hash) => {
+        Ok(PasswordHash::Argon(parsed_hash)) => {
             if Argon2::default()
                 .verify_password(msg.plain_text.as_bytes(), &parsed_hash)
                 .is_ok()
             {
                 is_match = true;
             }
-            msg.plain_text.as_mut().zeroize();
+        }
+        Ok(PasswordHash::Bcrypt(s)) => {
+            if bcrypt::verify(msg.plain_text.as_bytes(), &s).unwrap_or(false) {
+                is_match = true;
+            }
         }
         Err(err) => {
             error!("Error parsing the original password hash: {err}");
         }
     }
+
+    msg.plain_text.as_mut().zeroize();
 
     if let Err(err) = msg.tx.send(is_match) {
         error!("{}", err);

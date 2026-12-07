@@ -25,7 +25,6 @@ use crate::language::Language;
 use crate::rauthy_config::RauthyConfig;
 use crate::{MfaMethod, MfaMethods};
 use actix_web::HttpRequest;
-use argon2::PasswordHash;
 use chrono::Utc;
 use core::str::Split;
 use hiqlite::Params;
@@ -41,7 +40,7 @@ use rauthy_common::constants::{
     CACHE_TTL_APP, CACHE_TTL_USER, IDX_USER_COUNT, IDX_USERS, RAUTHY_ADMIN_ROLE,
 };
 use rauthy_common::is_hiqlite;
-use rauthy_common::password_hasher::{ComparePasswords, HashPassword};
+use rauthy_common::password_hasher::{PasswordHash, ComparePasswords, HashPassword};
 use rauthy_common::utils::{csv_remove, csv_rename, new_store_id, real_ip_from_req};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -2571,14 +2570,18 @@ impl User {
                 "Cannot validate argon2 param - password is not set",
             ));
         }
-        let hash = PasswordHash::new(self.password.as_ref().unwrap())
-            .expect("Could not build Hash from password string");
-        let curr_params =
-            argon2::Params::try_from(&hash).expect("Could not extract params from hash");
 
-        Ok(curr_params.m_cost() == params.m_cost()
-            && curr_params.t_cost() == params.t_cost()
-            && curr_params.p_cost() == params.p_cost())
+        match PasswordHash::new(self.password.as_ref().unwrap()) {
+            Ok(PasswordHash::Argon(argon)) => {
+                let curr_params = argon2::Params::try_from(&argon).expect("Could not extract params from hash");
+                Ok(curr_params.m_cost() == params.m_cost()
+                    && curr_params.t_cost() == params.t_cost()
+                    && curr_params.p_cost() == params.p_cost())
+            },
+            Ok(_) => Ok(false),
+            Err(err) => Err(err),
+        }
+
     }
 
     #[inline]
