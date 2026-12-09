@@ -1,5 +1,7 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
+#![recursion_limit = "256"]
+
 use crate::entity::sessions::Session;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use rauthy_api_types::users::ActiveOtp;

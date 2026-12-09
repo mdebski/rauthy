@@ -1,5 +1,7 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
+#![recursion_limit = "256"]
+
 use actix_web::http::StatusCode;
 use actix_web::http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_METHODS, HeaderMap, HeaderValue,

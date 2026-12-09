@@ -1,5 +1,7 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
+#![recursion_limit = "256"]
+
 //! A minimal, read-only LDAPS server for clients that can only log in via an LDAP bind.
 //! Binds reuse the `password` grant checks. Each client gets its own subtree, see [dn].
 

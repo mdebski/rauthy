@@ -1,5 +1,7 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
+#![recursion_limit = "256"]
+
 use std::time::Duration;
 use tokio::time;
 use tracing::{error, info};
