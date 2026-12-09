@@ -743,30 +743,36 @@ impl ClientScim {
         }
     }
 
-    pub async fn sync_users(
+    /// Not an `async fn` on purpose: the explicit `+ Send` lets callers like `task::spawn` rely
+    /// on the declared bound instead of proving `Send` through the whole (very deep) async call
+    /// chain below, which exceeds the compiler's recursion limit.
+    #[allow(clippy::manual_async_fn)]
+    pub fn sync_users(
         &self,
         // specify for retrying a `failed_scim_task` to resume work
         retry_failed_user_ts: Option<i64>,
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
-    ) -> Result<(), ErrorResponse> {
-        // Only the ts is persisted for retries; an empty id re-syncs every user created in that
-        // same second, which is idempotent and never skips one.
-        let mut last_created = (retry_failed_user_ts.unwrap_or(0), String::new());
+    ) -> impl Future<Output = Result<(), ErrorResponse>> + Send {
+        async move {
+            // Only the ts is persisted for retries; an empty id re-syncs every user created in
+            // that same second, which is idempotent and never skips one.
+            let mut last_created = (retry_failed_user_ts.unwrap_or(0), String::new());
 
-        match self
-            .sync_users_exec(&mut last_created, groups_local, groups_remote)
-            .await
-        {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                let err = format!("Error during sync users: {err}");
-                error!(err);
+            match self
+                .sync_users_exec(&mut last_created, groups_local, groups_remote)
+                .await
+            {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    let err = format!("Error during sync users: {err}");
+                    error!(err);
 
-                FailedScimTask::upsert(&ScimAction::UsersSync(last_created.0), &self.client_id)
-                    .await?;
+                    FailedScimTask::upsert(&ScimAction::UsersSync(last_created.0), &self.client_id)
+                        .await?;
 
-                Err(ErrorResponse::new(ErrorResponseType::Scim, err))
+                    Err(ErrorResponse::new(ErrorResponseType::Scim, err))
+                }
             }
         }
     }
@@ -841,57 +847,64 @@ impl ClientScim {
     }
 
     /// Either creates or updates the user, depending on if it exists on remote already, or not.
-    pub async fn create_update_user(user: User) -> Result<(), ErrorResponse> {
-        let clients_scim = Self::find_all().await?;
-        if clients_scim.is_empty() {
-            return Ok(());
-        }
-
-        let groups_local = Group::find_all().await?;
-        let mut groups_remote = HashMap::with_capacity(groups_local.len());
-
-        let uv = UserValues::find(&user.id)
-            .await?
-            .unwrap_or_else(|| UserValues {
-                id: user.id.clone(),
-                ..Default::default()
-            });
-
-        for client_scim in clients_scim {
-            let is_prefix_match = client_scim.is_user_group_sync_prefix_match(&user);
-
-            if is_prefix_match {
-                let client = Client::find(client_scim.client_id.clone()).await?;
-                if let Err(err) = client_scim
-                    .create_update_user_exec(
-                        user.clone(),
-                        &client,
-                        uv.clone(),
-                        None,
-                        &groups_local,
-                        &mut groups_remote,
-                        !is_prefix_match,
-                    )
-                    .await
-                {
-                    error!(
-                        user.id,
-                        client_scim.client_id,
-                        ?err,
-                        "Error during update SCIM user",
-                    );
-                    FailedScimTask::upsert(
-                        &ScimAction::UserCreateUpdate(user.id.clone()),
-                        &client_scim.client_id,
-                    )
-                    .await?;
-                }
-            } else if RauthyConfig::get().vars.scim.sync_delete_users {
-                client_scim.delete_user(&user).await?;
+    // Not an `async fn` on purpose: the explicit `+ Send` keeps the auto-trait check for
+    // spawned callers from exceeding the recursion limit (see `ClientScim::sync_users`).
+    #[allow(clippy::manual_async_fn)]
+    pub fn create_update_user(
+        user: User,
+    ) -> impl Future<Output = Result<(), ErrorResponse>> + Send {
+        async move {
+            let clients_scim = Self::find_all().await?;
+            if clients_scim.is_empty() {
+                return Ok(());
             }
-        }
 
-        Ok(())
+            let groups_local = Group::find_all().await?;
+            let mut groups_remote = HashMap::with_capacity(groups_local.len());
+
+            let uv = UserValues::find(&user.id)
+                .await?
+                .unwrap_or_else(|| UserValues {
+                    id: user.id.clone(),
+                    ..Default::default()
+                });
+
+            for client_scim in clients_scim {
+                let is_prefix_match = client_scim.is_user_group_sync_prefix_match(&user);
+
+                if is_prefix_match {
+                    let client = Client::find(client_scim.client_id.clone()).await?;
+                    if let Err(err) = client_scim
+                        .create_update_user_exec(
+                            user.clone(),
+                            &client,
+                            uv.clone(),
+                            None,
+                            &groups_local,
+                            &mut groups_remote,
+                            !is_prefix_match,
+                        )
+                        .await
+                    {
+                        error!(
+                            user.id,
+                            client_scim.client_id,
+                            ?err,
+                            "Error during update SCIM user",
+                        );
+                        FailedScimTask::upsert(
+                            &ScimAction::UserCreateUpdate(user.id.clone()),
+                            &client_scim.client_id,
+                        )
+                        .await?;
+                    }
+                } else if RauthyConfig::get().vars.scim.sync_delete_users {
+                    client_scim.delete_user(&user).await?;
+                }
+            }
+
+            Ok(())
+        }
     }
 
     /// Either creates or updates the user, depending on if it exists on remote already, or not.
